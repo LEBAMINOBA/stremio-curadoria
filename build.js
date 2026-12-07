@@ -14,6 +14,7 @@ const estado = await lerJson('state/estado.json', { historico: [], diretores: []
 const r = await gerar({
   fetchFn: (url, opts) => fetch(url, opts),
   lbBase: lbBase.endsWith('/') ? lbBase : lbBase + '/',
+  trakt: { clientId: (process.env.TRAKT_CLIENT_ID || '').trim(), usuario: (process.env.TRAKT_USER || '').trim() },
   historico: estado.historico,
   diretoresFixos: estado.diretores,
   log: console.log,

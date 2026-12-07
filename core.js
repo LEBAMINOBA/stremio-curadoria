@@ -50,6 +50,23 @@ async function catalogoLetterboxd(fetchFn, base, id) {
   return out;
 }
 
+// Todos os filmes que você já viu no Trakt (inclui o que o Stremio registra sozinho).
+// Usa só o Client ID do app e o perfil público; não precisa de login.
+async function vistosNoTrakt(fetchFn, clientId, usuario) {
+  const ids = new Set();
+  for (let pagina = 1; pagina <= 50; pagina++) {
+    const r = await fetchFn(`https://api.trakt.tv/users/${encodeURIComponent(usuario)}/watched/movies?page=${pagina}&limit=1000`, {
+      headers: { 'Content-Type': 'application/json', 'trakt-api-version': '2', 'trakt-api-key': clientId, 'User-Agent': 'curadoria-stremio/1.0' },
+    });
+    if (!r.ok) throw new Error(`Trakt: HTTP ${r.status}`);
+    const itens = await r.json();
+    for (const it of itens) if (it.movie?.ids?.imdb) ids.add(it.movie.ids.imdb);
+    const total = Number(r.headers?.get?.('x-pagination-page-count') || 1);
+    if (!itens.length || pagina >= total) break;
+  }
+  return ids;
+}
+
 async function sparql(fetchFn, q, rotulo) {
   let r;
   for (let tentativa = 1; ; tentativa++) {
@@ -104,7 +121,7 @@ async function filmografia(fetchFn, nome, filmesRef) {
 // diretoresFixos: nomes usados na última versão do manifest. Eles são mantidos
 // enquanto tiverem filmes não vistos, porque o Stremio guarda a lista de fileiras
 // de quando o addon foi instalado (trocar um diretor pede reinstalar o addon).
-export async function gerar({ fetchFn, lbBase, agora = new Date(), historico = [], diretoresFixos = [], log = () => {} }) {
+export async function gerar({ fetchFn, lbBase, trakt = null, agora = new Date(), historico = [], diretoresFixos = [], log = () => {} }) {
   const [curtidos, diario, watchlist] = await Promise.all([
     catalogoLetterboxd(fetchFn, lbBase, 'letterboxd-liked-films'),
     catalogoLetterboxd(fetchFn, lbBase, 'letterboxd-diary'),
@@ -112,6 +129,13 @@ export async function gerar({ fetchFn, lbBase, agora = new Date(), historico = [
   ]);
   log(`Letterboxd: ${curtidos.length} curtidos, ${diario.length} no diário, ${watchlist.length} na watchlist`);
   const vistos = new Set([...curtidos, ...diario].map((m) => m.id));
+  if (trakt?.clientId && trakt?.usuario) {
+    try {
+      const doTrakt = await vistosNoTrakt(fetchFn, trakt.clientId, trakt.usuario);
+      for (const id of doTrakt) vistos.add(id);
+      log(`Trakt: ${doTrakt.size} filmes vistos (total combinado: ${vistos.size})`);
+    } catch (e) { log(`Trakt indisponível, seguindo só com o Letterboxd: ${e.message}`); }
+  }
   const naWatchlist = new Set(watchlist.map((m) => m.id));
 
   // Pontuação: filme curtido vale 2, filme no diário vale 1
