@@ -9,7 +9,7 @@ Addon pessoal do Stremio com duas coisas:
 
 Um GitHub Action roda toda segunda às 08:17 (horário de Brasília). Ele lê seus filmes pelo seu addon do Letterboxd, busca as filmografias no Wikidata e publica arquivos estáticos no GitHub Pages. O Stremio lê esses arquivos como um addon normal.
 
-- Segredo necessário: `LB_BASE`, o endereço do seu addon do Letterboxd sem o `manifest.json` no final.
+- Segredo necessário: `LB_BASE`, o link do seu addon do Letterboxd (no Stremio: Addons → Letterboxd → Compartilhar Addon).
 - Para atualizar na hora: aba **Actions** → **Atualizar curadoria** → **Run workflow**.
 - Para mudar o número de diretores ou de filmes por fileira, edite as constantes no começo de `core.js`.
 

@@ -4,8 +4,9 @@ import { gerar } from './core.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-const lbBase = process.env.LB_BASE;
-if (!lbBase) { console.error('Defina LB_BASE (endereço do seu addon do Letterboxd, sem manifest.json)'); process.exit(1); }
+// Aceita o link do addon com ou sem "manifest.json" no final (e com stremio:// no lugar de https://)
+const lbBase = (process.env.LB_BASE || '').trim().replace(/^stremio:\/\//, 'https://').replace(/manifest\.json$/, '');
+if (!lbBase) { console.error('Defina o segredo LB_BASE com o link do seu addon do Letterboxd'); process.exit(1); }
 
 const lerJson = async (p, padrao) => { try { return JSON.parse(await readFile(p, 'utf8')); } catch { return padrao; } };
 const estado = await lerJson('state/estado.json', { historico: [], diretores: [] });
