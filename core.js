@@ -67,6 +67,87 @@ async function vistosNoTrakt(fetchFn, clientId, usuario) {
   return ids;
 }
 
+// ---------- Recomendações (Trakt) ----------
+const traktHeaders = (clientId) => ({ 'Content-Type': 'application/json', 'trakt-api-version': '2', 'trakt-api-key': clientId, 'User-Agent': 'curadoria-stremio/1.0' });
+
+async function traktGet(fetchFn, clientId, caminho) {
+  for (let tentativa = 1; ; tentativa++) {
+    const r = await fetchFn(`https://api.trakt.tv${caminho}`, { headers: traktHeaders(clientId) });
+    if (r.ok) { await espera(250); return { dados: await r.json(), r }; }
+    if (tentativa >= 3 || ![429, 500, 502, 503, 504].includes(r.status)) throw new Error(`Trakt ${caminho}: HTTP ${r.status}`);
+    await espera(tentativa * 10000);
+  }
+}
+
+async function traktTodasPaginas(fetchFn, clientId, caminho) {
+  const out = [];
+  for (let pagina = 1; pagina <= 50; pagina++) {
+    const sep = caminho.includes('?') ? '&' : '?';
+    const { dados, r } = await traktGet(fetchFn, clientId, `${caminho}${sep}page=${pagina}&limit=1000`);
+    out.push(...dados);
+    const total = Number(r.headers?.get?.('x-pagination-page-count') || 1);
+    if (!dados.length || pagina >= total) break;
+  }
+  return out;
+}
+
+const ESTRELAS = (nota) => '★'.repeat(Math.floor(nota / 2)) + (nota % 2 ? '½' : '');
+
+// Junta os "filmes parecidos" de vários filmes-semente e soma pontos.
+// sementes: [{ id, titulo, peso, motivo }]
+async function recomendarAPartirDe(fetchFn, clientId, sementes, excluir, limite, log) {
+  const placar = new Map();
+  for (const s of sementes) {
+    let rel;
+    try { rel = (await traktGet(fetchFn, clientId, `/movies/${s.id}/related?limit=15`)).dados; } catch (e) { log(`  sem parecidos para ${s.titulo}: ${e.message}`); continue; }
+    rel.forEach((m, pos) => {
+      const id = m.ids?.imdb;
+      if (!id || excluir.has(id)) return;
+      const p = placar.get(id) || { id, nome: m.title, ano: m.year, pontos: 0, porque: [] };
+      p.pontos += s.peso * (1 - pos / 30); // os primeiros parecidos valem mais
+      if (p.porque.length < 3) p.porque.push(s.motivo);
+      placar.set(id, p);
+    });
+  }
+  // Exige que o filme venha de pelo menos 2 sementes quando houver opção suficiente
+  let lista = [...placar.values()].sort((a, b) => b.pontos - a.pontos);
+  const fortes = lista.filter((p) => p.porque.length >= 2);
+  if (fortes.length >= limite) lista = fortes;
+  return lista.slice(0, limite);
+}
+
+async function recomendacoes(fetchFn, clientId, usuario, vistos, naWatchlist, log) {
+  const u = encodeURIComponent(usuario);
+  const notas = await traktTodasPaginas(fetchFn, clientId, `/users/${u}/ratings/movies`);
+  const assistidos = await traktTodasPaginas(fetchFn, clientId, `/users/${u}/watched/movies`);
+  const excluir = new Set([...vistos, ...naWatchlist]);
+  log(`Trakt: ${notas.length} notas, ${assistidos.length} assistidos`);
+
+  // 1) Pelas notas: 4★ ou mais (nota 8+ no Trakt). Notas recentes valem um pouco mais.
+  const umAno = Date.now() - 365 * 86400000;
+  const boas = notas
+    .filter((n) => n.rating >= 8 && n.movie?.ids?.imdb)
+    .map((n) => ({
+      id: n.movie.ids.imdb, titulo: n.movie.title,
+      peso: (n.rating >= 10 ? 2 : n.rating >= 9 ? 1.5 : 1) * (Date.parse(n.rated_at) > umAno ? 1.3 : 1),
+      motivo: `${n.movie.title} (${ESTRELAS(n.rating)})`,
+    }));
+  const pelasNotas = await recomendarAPartirDe(fetchFn, clientId, boas, excluir, 40, log);
+
+  // 2) Pelo que você assistiu recentemente: os 25 últimos filmes vistos (que você não deu nota baixa)
+  const notaDe = new Map(notas.map((n) => [n.movie?.ids?.imdb, n.rating]));
+  const recentes = assistidos
+    .filter((a) => a.movie?.ids?.imdb && (notaDe.get(a.movie.ids.imdb) ?? 7) >= 6)
+    .sort((a, b) => Date.parse(b.last_watched_at) - Date.parse(a.last_watched_at))
+    .slice(0, 25)
+    .map((a, i) => ({ id: a.movie.ids.imdb, titulo: a.movie.title, peso: 1.5 - i / 50, motivo: a.movie.title }));
+  const jaRecomendados = new Set(pelasNotas.slice(0, 15).map((p) => p.id)); // evita repetir o topo da outra fileira
+  const recentesRecs = await recomendarAPartirDe(fetchFn, clientId, recentes, new Set([...excluir, ...jaRecomendados]), 30, log);
+
+  log(`Recomendações: ${pelasNotas.length} pelas notas, ${recentesRecs.length} pelos recentes`);
+  return { pelasNotas, recentesRecs };
+}
+
 async function sparql(fetchFn, q, rotulo) {
   let r;
   for (let tentativa = 1; ; tentativa++) {
@@ -189,16 +270,28 @@ export async function gerar({ fetchFn, lbBase, trakt = null, agora = new Date(),
 
   const novoHistorico = jaRegistrada ? historico : [...historico, { semana, id: escolhido.id, nome: escolhido.nome, motivo: escolhido.motivo }];
 
+  // Recomendações pelas suas notas e pelo que você assistiu (precisa do Trakt)
+  const usaTrakt = Boolean(trakt?.clientId && trakt?.usuario);
+  let recs = { pelasNotas: [], recentesRecs: [] };
+  if (usaTrakt) {
+    try { recs = await recomendacoes(fetchFn, trakt.clientId, trakt.usuario, vistos, naWatchlist, log); } catch (e) { log(`Recomendações indisponíveis esta semana: ${e.message}`); }
+  }
+  const juntar = (itens) => itens.slice(0, 3).join(', ').replace(/, ([^,]*)$/, ' e $1');
+
   // Saída: arquivos estáticos do addon
   const catalogos = [
     { type: 'movie', id: 'sessao-da-semana', name: 'Sessão da semana' },
+    ...(usaTrakt ? [
+      { type: 'movie', id: 'recomendados-notas', name: 'Recomendados pelas suas notas' },
+      { type: 'movie', id: 'recomendados-recentes', name: 'Porque você assistiu recentemente' },
+    ] : []),
     ...diretores.map((d) => ({ type: 'movie', id: `diretor-${slug(d.nome)}`, name: `Mais de ${d.nome}` })),
   ];
   const manifest = {
     id: 'br.lebaminoba.curadoria',
-    version: '1.0.0',
+    version: '1.1.0',
     name: 'Curadoria do lebaminoba',
-    description: 'Sessão da semana e mais filmes dos seus diretores favoritos, a partir do seu Letterboxd. Atualiza toda segunda-feira.',
+    description: 'Sessão da semana, recomendações pelas suas notas e pelo que você assistiu, e mais filmes dos seus diretores favoritos. Atualiza toda segunda-feira.',
     resources: ['catalog'],
     types: ['movie'],
     idPrefixes: ['tt'],
@@ -213,6 +306,17 @@ export async function gerar({ fetchFn, lbBase, trakt = null, agora = new Date(),
       description: `🎬 Sessão da semana (${intervaloDaSemana(agora)}). ${escolhido.motivo}`,
     }],
   };
+  if (usaTrakt) {
+    const metasRec = (itens, prefixo) => ({
+      metas: itens.map((p) => ({
+        id: p.id, type: 'movie', name: p.nome, poster: poster(p.id),
+        releaseInfo: p.ano ? String(p.ano) : undefined,
+        description: `${prefixo} ${juntar(p.porque)}.`,
+      })),
+    });
+    arquivos['catalog/movie/recomendados-notas.json'] = metasRec(recs.pelasNotas, 'Porque você gostou de');
+    arquivos['catalog/movie/recomendados-recentes.json'] = metasRec(recs.recentesRecs, 'Porque você assistiu');
+  }
   for (const d of diretores) {
     arquivos[`catalog/movie/diretor-${slug(d.nome)}.json`] = {
       metas: d.filmes.map((f) => ({
