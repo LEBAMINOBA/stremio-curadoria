@@ -87,7 +87,7 @@ async function filmografia(fetchFn, nome, filmesRef) {
     FILTER NOT EXISTS { ?f wdt:P31 wd:Q24862 }
     FILTER(STRSTARTS(?imdb, "tt"))
     OPTIONAL { ?f wdt:P577 ?data }
-    SERVICE wikibase:label { bd:serviceParam wikibase:language "pt-br,pt,en". ?f rdfs:label ?nome. }
+    SERVICE wikibase:label { bd:serviceParam wikibase:language "pt-br,pt,mul,en". ?f rdfs:label ?nome. }
   }`;
   const linhas = await sparql(fetchFn, qFilmes, `${nome} (filmes)`);
   const porId = new Map();
