@@ -1,0 +1,8 @@
+{
+  "name": "curadoria-stremio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Addon pessoal do Stremio: sessão da semana e mais filmes dos seus diretores favoritos.",
+  "scripts": { "build": "node build.js" }
+}
