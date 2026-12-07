@@ -28,6 +28,8 @@ jobs:
       - name: Gerar catálogos
         env:
           LB_BASE: ${{ secrets.LB_BASE }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_USER: lebaminoba
         run: node build.js
       - name: Salvar histórico da sessão da semana
         run: |
