@@ -2,7 +2,7 @@
 // Lê seus filmes do addon do Letterboxd, descobre seus diretores favoritos,
 // busca a filmografia deles no Wikidata e monta os catálogos estáticos do addon.
 
-const N_DIRETORES = 6;          // quantas fileiras "Mais de ..."
+const N_DIRETORES = 3;          // quantas fileiras "Mais de ..."
 const MIN_NAO_VISTOS = 3;       // diretor só entra se tiver pelo menos isso de filmes não vistos
 const ITENS_POR_FILEIRA = 30;
 const SEMANAS_SEM_REPETIR = 26; // a sessão da semana não repete nesse intervalo
